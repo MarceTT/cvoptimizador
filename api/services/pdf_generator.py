@@ -4,13 +4,13 @@ Creates clean, professional PDFs optimized for ATS parsing:
 - A4 page size with 2cm margins
 - Helvetica font family (ATS-friendly)
 - Section headers in blue (#2563EB)
-- No tables, columns, or icons (ATS-friendly)
-- Clear section hierarchy: Name, Contact, Summary, Experience, Skills, Education
+- Supports multiple templates via Strategy Pattern
+- Supports the new sections-based CV structure
 """
 
 import io
 import os
-from dataclasses import dataclass
+import re
 from typing import Any
 
 from reportlab.lib import colors
@@ -20,6 +20,8 @@ from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import cm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
 
+from services.templates import get_template, get_default_styles
+
 # Supabase Storage configuration
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_SERVICE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
@@ -28,6 +30,7 @@ STORAGE_BUCKET = "cv-pdfs"
 # Design constants
 PRIMARY_COLOR = colors.HexColor("#2563EB")
 TEXT_COLOR = colors.HexColor("#1F2937")
+LIGHT_TEXT_COLOR = colors.HexColor("#6B7280")
 MARGIN = 2 * cm
 
 
@@ -38,20 +41,6 @@ class PDFGenerationError(Exception):
         self.message = message
         self.code = code
         super().__init__(message)
-
-
-@dataclass
-class CVContent:
-    """Structured CV content for PDF generation."""
-
-    name: str
-    email: str
-    phone: str | None = None
-    linkedin: str | None = None
-    summary: str = ""
-    experience: str = ""
-    skills: str = ""
-    education: str = ""
 
 
 def _get_styles() -> dict[str, ParagraphStyle]:
@@ -77,7 +66,7 @@ def _get_styles() -> dict[str, ParagraphStyle]:
             parent=styles["Normal"],
             fontName="Helvetica",
             fontSize=10,
-            textColor=colors.HexColor("#6B7280"),
+            textColor=LIGHT_TEXT_COLOR,
             spaceAfter=12,
         ),
         "section_header": ParagraphStyle(
@@ -91,6 +80,15 @@ def _get_styles() -> dict[str, ParagraphStyle]:
             borderWidth=0,
             borderPadding=0,
         ),
+        "role": ParagraphStyle(
+            "CVRole",
+            parent=styles["Normal"],
+            fontName="Helvetica-Bold",
+            fontSize=11,
+            textColor=TEXT_COLOR,
+            spaceBefore=6,
+            spaceAfter=4,
+        ),
         "body": ParagraphStyle(
             "CVBody",
             parent=styles["Normal"],
@@ -100,13 +98,16 @@ def _get_styles() -> dict[str, ParagraphStyle]:
             leading=14,
             spaceAfter=6,
         ),
-        "skill_item": ParagraphStyle(
-            "CVSkillItem",
+        "list_item": ParagraphStyle(
+            "CVListItem",
             parent=styles["Normal"],
             fontName="Helvetica",
             fontSize=10,
             textColor=TEXT_COLOR,
-            leading=12,
+            leading=14,
+            spaceAfter=4,
+            leftIndent=12,
+            bulletIndent=0,
         ),
     }
 
@@ -126,48 +127,51 @@ def _sanitize_text(text: str) -> str:
     text = text.replace("&", "&amp;")
     text = text.replace("<", "&lt;")
     text = text.replace(">", "&gt;")
-    # Convert newlines to breaks for proper rendering
-    text = text.replace("\n\n", "<br/><br/>")
-    text = text.replace("\n", "<br/>")
     return text
 
 
-def _build_cv_content(optimized_cv: dict[str, Any]) -> CVContent:
-    """Extract CV content from optimized analysis result.
+def _apply_highlights(text: str, highlights: list[str]) -> str:
+    """Apply bold formatting to highlighted keywords in text.
 
     Args:
-        optimized_cv: The cv_optimizado dict from Claude analysis
+        text: The text to process (already sanitized)
+        highlights: List of keywords to make bold
 
     Returns:
-        Structured CVContent for PDF generation
+        Text with <b> tags around highlighted keywords
     """
-    # Extract sections with defaults
-    summary = optimized_cv.get("summary", "")
-    experience = optimized_cv.get("experience", "")
-    skills = optimized_cv.get("skills", "")
+    if not highlights:
+        return text
 
-    return CVContent(
-        name="[Tu Nombre]",  # Placeholder - would come from original CV
-        email="[tu@email.com]",  # Placeholder
-        summary=summary,
-        experience=experience,
-        skills=skills,
-        education="",  # Not in current optimization, can be added later
-    )
+    result = text
+    for keyword in highlights:
+        # Escape the keyword for regex and sanitize it the same way as text
+        safe_keyword = _sanitize_text(keyword)
+        # Use word boundary matching (case-insensitive)
+        pattern = re.compile(re.escape(safe_keyword), re.IGNORECASE)
+        # Replace with bold version, preserving original case
+        result = pattern.sub(lambda m: f"<b>{m.group(0)}</b>", result)
+
+    return result
 
 
 def generate_pdf(
     optimized_cv: dict[str, Any],
     user_name: str | None = None,
     user_email: str | None = None,
+    template_name: str = "clasico",
 ) -> bytes:
     """Generate an ATS-friendly PDF from optimized CV content.
 
+    Supports two formats:
+    1. New sections format: {name, contact, sections: [{title, items: [{type, text, highlights}]}]}
+    2. Legacy format: {summary, experience, skills}
+
     Args:
         optimized_cv: The cv_optimizado section from Claude analysis
-            (contains summary, experience, skills)
         user_name: Optional name override
         user_email: Optional email override
+        template_name: Template to use ("clasico", "moderno", "ejecutivo")
 
     Returns:
         PDF file as bytes
@@ -176,15 +180,6 @@ def generate_pdf(
         PDFGenerationError: If PDF generation fails
     """
     try:
-        # Build CV content from optimization result
-        cv = _build_cv_content(optimized_cv)
-
-        # Override with user info if provided
-        if user_name:
-            cv.name = user_name
-        if user_email:
-            cv.email = user_email
-
         # Create PDF in memory
         buffer = io.BytesIO()
         doc = SimpleDocTemplate(
@@ -196,45 +191,29 @@ def generate_pdf(
             bottomMargin=MARGIN,
         )
 
-        # Get styles
-        styles = _get_styles()
+        # Get template and styles
+        template = get_template(template_name)
+        styles = get_default_styles()
 
-        # Build document content
+        # Prepare CV data with overrides
+        cv_data = dict(optimized_cv)
+        if user_name:
+            cv_data["name"] = user_name
+        if user_email:
+            # Add email to contact if not present
+            contact = cv_data.get("contact", "")
+            if user_email not in contact:
+                cv_data["contact"] = user_email if not contact else f"{user_email} | {contact}"
+
+        # Build document content using template
         story: list = []
 
-        # Name
-        story.append(Paragraph(_sanitize_text(cv.name), styles["name"]))
-
-        # Contact info
-        contact_parts = [cv.email]
-        if cv.phone:
-            contact_parts.append(cv.phone)
-        if cv.linkedin:
-            contact_parts.append(cv.linkedin)
-        contact_line = " | ".join(contact_parts)
-        story.append(Paragraph(_sanitize_text(contact_line), styles["contact"]))
-
-        story.append(Spacer(1, 8))
-
-        # Summary section
-        if cv.summary:
-            story.append(Paragraph("RESUMEN PROFESIONAL", styles["section_header"]))
-            story.append(Paragraph(_sanitize_text(cv.summary), styles["body"]))
-
-        # Experience section
-        if cv.experience:
-            story.append(Paragraph("EXPERIENCIA LABORAL", styles["section_header"]))
-            story.append(Paragraph(_sanitize_text(cv.experience), styles["body"]))
-
-        # Skills section
-        if cv.skills:
-            story.append(Paragraph("HABILIDADES", styles["section_header"]))
-            story.append(Paragraph(_sanitize_text(cv.skills), styles["body"]))
-
-        # Education section
-        if cv.education:
-            story.append(Paragraph("EDUCACIÓN", styles["section_header"]))
-            story.append(Paragraph(_sanitize_text(cv.education), styles["body"]))
+        # Check if using new sections format - use template
+        if "sections" in cv_data:
+            story = template.render(cv_data, styles)
+        else:
+            # Legacy format - use old method with clasico template styles
+            _build_legacy_format(story, _get_styles(), optimized_cv, user_name, user_email)
 
         # Build PDF
         doc.build(story)
@@ -247,9 +226,146 @@ def generate_pdf(
 
     except Exception as e:
         raise PDFGenerationError(
-            message="Error generando PDF",
+            message=f"Error generando PDF: {str(e)}",
             code="generation_failed",
         ) from e
+
+
+def _build_sections_format(
+    story: list,
+    styles: dict[str, ParagraphStyle],
+    optimized_cv: dict[str, Any],
+    user_name: str | None,
+    user_email: str | None,
+) -> None:
+    """Build PDF content from the new sections-based format.
+
+    Args:
+        story: List to append Platypus flowables to
+        styles: Dictionary of paragraph styles
+        optimized_cv: CV data with sections format
+        user_name: Optional name override
+        user_email: Optional email override
+    """
+    # Name
+    name = user_name or optimized_cv.get("name", "[Tu Nombre]")
+    story.append(Paragraph(_sanitize_text(name), styles["name"]))
+
+    # Contact
+    contact = user_email or optimized_cv.get("contact", "[tu@email.com]")
+    # Replace common separators for consistent display
+    contact = contact.replace(" · ", " | ").replace("·", "|")
+    story.append(Paragraph(_sanitize_text(contact), styles["contact"]))
+
+    story.append(Spacer(1, 8))
+
+    # Process each section
+    sections = optimized_cv.get("sections", [])
+    for section in sections:
+        title = section.get("title", "")
+        items = section.get("items", [])
+
+        if not title or not items:
+            continue
+
+        # Section header (uppercase for consistency)
+        story.append(Paragraph(title.upper(), styles["section_header"]))
+
+        # Process items based on type
+        for item in items:
+            item_type = item.get("type", "p")
+            text = item.get("text", "")
+            highlights = item.get("highlights", [])
+
+            if not text:
+                continue
+
+            # Sanitize text first, then apply highlights
+            sanitized_text = _sanitize_text(text)
+            formatted_text = _apply_highlights(sanitized_text, highlights)
+
+            if item_type == "role":
+                # Job title + company + dates - bold, slightly larger
+                story.append(Paragraph(formatted_text, styles["role"]))
+
+            elif item_type == "li":
+                # Bullet point item
+                bullet_text = f"<bullet>&bull;</bullet> {formatted_text}"
+                story.append(Paragraph(bullet_text, styles["list_item"]))
+
+            else:  # "p" or any other type
+                # Regular paragraph
+                # Convert newlines to breaks for proper rendering
+                formatted_text = formatted_text.replace("\n", "<br/>")
+                story.append(Paragraph(formatted_text, styles["body"]))
+
+
+def _build_legacy_format(
+    story: list,
+    styles: dict[str, ParagraphStyle],
+    optimized_cv: dict[str, Any],
+    user_name: str | None,
+    user_email: str | None,
+) -> None:
+    """Build PDF content from the legacy format (summary, experience, skills).
+
+    Args:
+        story: List to append Platypus flowables to
+        styles: Dictionary of paragraph styles
+        optimized_cv: CV data with legacy format
+        user_name: Optional name override
+        user_email: Optional email override
+    """
+    # Name
+    name = user_name or optimized_cv.get("name", "[Tu Nombre]")
+    story.append(Paragraph(_sanitize_text(name), styles["name"]))
+
+    # Contact info
+    contact_parts = []
+    if user_email:
+        contact_parts.append(user_email)
+    elif "email" in optimized_cv:
+        contact_parts.append(optimized_cv["email"])
+    else:
+        contact_parts.append("[tu@email.com]")
+
+    if "phone" in optimized_cv:
+        contact_parts.append(optimized_cv["phone"])
+    if "linkedin" in optimized_cv:
+        contact_parts.append(optimized_cv["linkedin"])
+
+    contact_line = " | ".join(contact_parts)
+    story.append(Paragraph(_sanitize_text(contact_line), styles["contact"]))
+
+    story.append(Spacer(1, 8))
+
+    # Summary section
+    summary = optimized_cv.get("summary", "")
+    if summary:
+        story.append(Paragraph("RESUMEN PROFESIONAL", styles["section_header"]))
+        text = _sanitize_text(summary).replace("\n", "<br/>")
+        story.append(Paragraph(text, styles["body"]))
+
+    # Experience section
+    experience = optimized_cv.get("experience", "")
+    if experience:
+        story.append(Paragraph("EXPERIENCIA LABORAL", styles["section_header"]))
+        text = _sanitize_text(experience).replace("\n", "<br/>")
+        story.append(Paragraph(text, styles["body"]))
+
+    # Skills section
+    skills = optimized_cv.get("skills", "")
+    if skills:
+        story.append(Paragraph("HABILIDADES", styles["section_header"]))
+        text = _sanitize_text(skills).replace("\n", "<br/>")
+        story.append(Paragraph(text, styles["body"]))
+
+    # Education section
+    education = optimized_cv.get("education", "")
+    if education:
+        story.append(Paragraph("EDUCACION", styles["section_header"]))
+        text = _sanitize_text(education).replace("\n", "<br/>")
+        story.append(Paragraph(text, styles["body"]))
 
 
 async def upload_to_storage(
@@ -275,7 +391,7 @@ async def upload_to_storage(
 
         if not SUPABASE_URL or not SUPABASE_SERVICE_KEY:
             raise PDFGenerationError(
-                message="Configuración de storage incompleta",
+                message="Configuracion de storage incompleta",
                 code="storage_config_error",
             )
 
@@ -320,7 +436,7 @@ async def get_signed_url(storage_path: str, expires_in: int = 3600) -> str:
 
         if not SUPABASE_URL or not SUPABASE_SERVICE_KEY:
             raise PDFGenerationError(
-                message="Configuración de storage incompleta",
+                message="Configuracion de storage incompleta",
                 code="storage_config_error",
             )
 
