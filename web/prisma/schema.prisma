@@ -135,3 +135,18 @@ model RateLimit {
 
   @@map("rate_limits")
 }
+
+// =============================================================================
+// ADMIN AUTH (Separate from NextAuth - JWT-based)
+// =============================================================================
+
+model AdminUser {
+  id                 String    @id @default(cuid())
+  email              String    @unique
+  password_hash      String
+  refresh_token_hash String?
+  created_at         DateTime  @default(now())
+  last_login_at      DateTime?
+
+  @@map("admin_users")
+}

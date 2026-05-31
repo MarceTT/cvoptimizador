@@ -263,3 +263,25 @@ class RateLimit(Base):
         server_default=func.now(),
         nullable=False,
     )
+
+
+# =============================================================================
+# ADMIN AUTH (Separate from NextAuth - JWT-based)
+# =============================================================================
+
+
+class AdminUser(Base):
+    """Admin user for JWT-based admin authentication."""
+    
+    __tablename__ = "admin_users"
+    
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    email: Mapped[str] = mapped_column(String, unique=True, nullable=False)
+    password_hash: Mapped[str] = mapped_column(String, nullable=False)
+    refresh_token_hash: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        server_default=func.now(),
+        nullable=False,
+    )
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
