@@ -1,132 +1,70 @@
 "use client";
 
-import * as React from "react";
-import { useRouter, useSearchParams } from "next/navigation";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Badge } from "@/components/ui/badge";
-import { Loader2, AlertCircle, Lock } from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { Shield } from "lucide-react";
+import {
+  AdminHeader,
+  LoginForm,
+  GoogleButton,
+  SecurityNotice,
+  FooterLinks,
+} from "./components";
 
 export default function AdminLoginPage() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const callbackUrl = searchParams.get("callbackUrl") ?? "/admin";
 
-  const [email, setEmail] = React.useState("");
-  const [password, setPassword] = React.useState("");
-  const [error, setError] = React.useState("");
-  const [isLoading, setIsLoading] = React.useState(false);
-
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setError("");
-    setIsLoading(true);
-
-    try {
-      const res = await fetch("/api/admin/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
-      });
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        if (res.status === 429) {
-          setError("Too many attempts. Please wait 15 minutes.");
-        } else {
-          setError(data.error ?? "Login failed");
-        }
-        return;
-      }
-
-      // Success - redirect to admin dashboard or callback URL
-      // Using window.location for dynamic callback URLs
-      window.location.href = callbackUrl;
-    } catch {
-      setError("Connection error. Please try again.");
-    } finally {
-      setIsLoading(false);
-    }
+  function handleSuccess() {
+    window.location.href = callbackUrl;
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-bg px-4">
-      <div className="w-full max-w-sm space-y-6">
-        {/* Header */}
-        <div className="space-y-2 text-center">
-          <Badge variant="ink" className="mb-4">
-            <Lock className="mr-1.5 h-3 w-3" />
-            Admin
-          </Badge>
-          <h1 className="text-2xl font-semibold text-ink">
-            Admin Login
-          </h1>
-          <p className="text-sm text-muted">
-            Enter your credentials to access the admin panel
-          </p>
-        </div>
+    <div className="flex min-h-screen flex-col bg-[#0a0a0a]">
+      <AdminHeader />
 
-        {/* Form */}
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="email">Email</Label>
-            <Input
-              id="email"
-              type="email"
-              placeholder="admin@example.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-              autoComplete="email"
-              disabled={isLoading}
-            />
-          </div>
+      <main className="flex flex-1 items-center justify-center px-4">
+        {/* Gradient background */}
+        <div
+          className="pointer-events-none absolute inset-0 overflow-hidden"
+          style={{
+            background:
+              "radial-gradient(ellipse 80% 50% at 50% 0%, rgba(16, 185, 129, 0.12) 0%, transparent 60%)",
+          }}
+        />
 
-          <div className="space-y-2">
-            <Label htmlFor="password">Password</Label>
-            <Input
-              id="password"
-              type="password"
-              placeholder="••••••••"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              autoComplete="current-password"
-              disabled={isLoading}
-            />
-          </div>
-
-          {error && (
-            <div className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              {error}
+        <div className="relative z-10 w-full max-w-md space-y-8">
+          {/* Icon + Title */}
+          <div className="flex flex-col items-center space-y-4 text-center">
+            <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-accent/20 bg-accent/10">
+              <Shield className="h-8 w-8 text-accent" />
             </div>
-          )}
+            <div className="space-y-2">
+              <h1 className="text-2xl font-semibold text-white">
+                Acceso al panel
+              </h1>
+              <p className="text-sm text-white/50">
+                Área restringida. Solo para el equipo de cvoptimizador.
+              </p>
+            </div>
+          </div>
 
-          <Button
-            type="submit"
-            size="lg"
-            className="w-full"
-            disabled={isLoading}
-          >
-            {isLoading ? (
-              <>
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                Signing in...
-              </>
-            ) : (
-              "Sign In"
-            )}
-          </Button>
-        </form>
+          {/* Form Card */}
+          <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-6 backdrop-blur-sm">
+            <GoogleButton />
 
-        {/* Footer */}
-        <p className="text-center text-xs text-muted">
-          Protected area. Unauthorized access is prohibited.
-        </p>
-      </div>
+            <div className="my-6 flex items-center gap-4">
+              <div className="h-px flex-1 bg-white/10" />
+              <span className="text-xs text-white/30">o con credenciales</span>
+              <div className="h-px flex-1 bg-white/10" />
+            </div>
+
+            <LoginForm onSuccess={handleSuccess} />
+          </div>
+
+          <SecurityNotice />
+          <FooterLinks />
+        </div>
+      </main>
     </div>
   );
 }

@@ -13,6 +13,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     String,
     Text,
     func,
@@ -200,6 +201,13 @@ class Optimization(Base):
         nullable=False,
     )
     
+    # LLM cost tracking columns
+    tokens_input: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    tokens_output: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    llm_cost_usd: Mapped[float | None] = mapped_column(Numeric(10, 6), nullable=True)
+    llm_duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    llm_model: Mapped[str | None] = mapped_column(Text, nullable=True)
+    
     # Relationships - use lazy="raise" to prevent implicit loading
     user: Mapped["User | None"] = relationship(back_populates="optimizations", lazy="raise")
     payments: Mapped[list["Payment"]] = relationship(
@@ -285,3 +293,43 @@ class AdminUser(Base):
         nullable=False,
     )
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+# =============================================================================
+# APPLICATION LOGS
+# =============================================================================
+
+
+class AppLog(Base):
+    """Application log entry for admin dashboard."""
+    
+    __tablename__ = "app_logs"
+    __table_args__ = (
+        Index("idx_logs_timestamp", "timestamp"),
+        Index("idx_logs_level", "level"),
+        Index("idx_logs_source", "source"),
+    )
+    
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    timestamp: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+    level: Mapped[str] = mapped_column(String, nullable=False)  # ERROR, WARN, INFO, DEBUG
+    source: Mapped[str] = mapped_column(String, nullable=False)  # e.g. 'analyze.py'
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    user_id: Mapped[str | None] = mapped_column(
+        Text,
+        ForeignKey("users.id"),
+        nullable=True,
+    )
+    optimization_id: Mapped[str | None] = mapped_column(
+        Text,
+        ForeignKey("optimizations.id"),
+        nullable=True,
+    )
+    extra_data: Mapped[dict[str, Any] | None] = mapped_column(JSONB, name="metadata", nullable=True)
+    request_path: Mapped[str | None] = mapped_column(String, nullable=True)
+    request_method: Mapped[str | None] = mapped_column(String, nullable=True)
+    response_status: Mapped[int | None] = mapped_column(Integer, nullable=True)

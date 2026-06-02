@@ -15,9 +15,9 @@ import { cookies } from "next/headers";
 import { createHash } from "crypto";
 
 // Separate secret for admin tokens (prevents client token confusion)
-const ADMIN_JWT_SECRET = new TextEncoder().encode(
-  process.env.ADMIN_JWT_SECRET || "admin-dev-secret-change-in-prod"
-);
+// Ensure the secret is always a valid string before encoding
+const secretString = process.env.ADMIN_JWT_SECRET || "admin-dev-secret-change-in-prod";
+const ADMIN_JWT_SECRET = new TextEncoder().encode(secretString);
 
 // Token expiry configuration
 const ACCESS_TOKEN_EXPIRY = "15m";
@@ -28,7 +28,7 @@ const COOKIE_OPTIONS = {
   httpOnly: true,
   secure: process.env.NODE_ENV === "production",
   sameSite: "lax" as const,
-  path: "/admin", // Only sent to /admin routes
+  path: "/", // Sent to all routes (APIs are under /api/admin/*)
 };
 
 // Cookie names
@@ -151,10 +151,25 @@ export async function setAdminCookies(
 
 /**
  * Clear admin authentication cookies (logout)
+ * 
+ * Clears both current path (/) and legacy path (/admin)
+ * to handle cookies created before the path migration.
  */
 export async function clearAdminCookies(): Promise<void> {
   const cookieStore = await cookies();
 
+  // Clear current cookies (path: "/")
+  cookieStore.delete({
+    name: ACCESS_TOKEN_COOKIE,
+    path: "/",
+  });
+
+  cookieStore.delete({
+    name: REFRESH_TOKEN_COOKIE,
+    path: "/",
+  });
+
+  // Clear legacy cookies (path: "/admin") for migration
   cookieStore.delete({
     name: ACCESS_TOKEN_COOKIE,
     path: "/admin",
@@ -186,6 +201,17 @@ export async function getAdminFromCookies(): Promise<AdminTokenPayload | null> {
     // Token invalid or expired
     return null;
   }
+}
+
+/**
+ * Get raw admin access token from cookies
+ *
+ * Used by API proxies to forward the token to the backend.
+ * Returns null if no token is present (does not verify).
+ */
+export async function getAdminTokenFromCookies(): Promise<string | null> {
+  const cookieStore = await cookies();
+  return cookieStore.get(ACCESS_TOKEN_COOKIE)?.value ?? null;
 }
 
 /**

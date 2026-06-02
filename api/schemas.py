@@ -59,3 +59,31 @@ class HealthResponse(BaseModel):
     """Health check response."""
 
     status: str = "ok"
+
+
+# =============================================================================
+# JOB OFFER ANALYSIS (standalone)
+# =============================================================================
+
+
+class JobOfferAnalysisRequest(BaseModel):
+    """Request for standalone job offer analysis."""
+
+    job_description: str = Field(min_length=40, description="Job description text")
+    cargo: str | None = Field(default=None, description="Job title (optional)")
+    empresa: str | None = Field(default=None, description="Company name (optional)")
+
+
+class JobOfferAnalysisResponse(BaseModel):
+    """Result of job offer analysis - keywords, seniority, requirements."""
+
+    keywords: list[str] = Field(description="Important keywords for ATS matching")
+    seniority: str = Field(description="Detected seniority level")
+    seniority_indicators: list[str] = Field(description="Phrases indicating seniority")
+    requirements: list[str] = Field(description="Key requirements from the offer")
+    skills_technical: list[str] = Field(description="Technical skills mentioned")
+    skills_soft: list[str] = Field(description="Soft skills mentioned")
+    cargo_detected: str | None = Field(description="Job title if detected")
+    empresa_detected: str | None = Field(description="Company if detected")
+    modalidad: str = Field(default="no especificado", description="Work modality")
+    sector: str = Field(default="general", description="Industry sector")

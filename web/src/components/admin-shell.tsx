@@ -2,10 +2,11 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { usePathname, useRouter } from "next/navigation"
+import { usePathname } from "next/navigation"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
+import { useAdminAuth } from "@/hooks/use-admin-auth"
 import {
   LayoutDashboard,
   Users,
@@ -34,21 +35,26 @@ const navItems = [
 
 export function AdminShell({ children }: AdminShellProps) {
   const pathname = usePathname()
-  const router = useRouter()
   const [sidebarOpen, setSidebarOpen] = React.useState(false)
-  const [isLoggingOut, setIsLoggingOut] = React.useState(false)
+  const [dropdownOpen, setDropdownOpen] = React.useState(false)
+  const { user, isLoading, logout } = useAdminAuth()
+  const dropdownRef = React.useRef<HTMLDivElement>(null)
 
-  async function handleLogout() {
-    setIsLoggingOut(true)
-    try {
-      await fetch("/api/admin/auth/logout", { method: "POST" })
-      router.push("/admin/login")
-      router.refresh()
-    } catch {
-      // Redirect anyway
-      router.push("/admin/login")
+  // Close dropdown on outside click
+  React.useEffect(() => {
+    function handleClickOutside(event: MouseEvent) {
+      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
+        setDropdownOpen(false)
+      }
     }
-  }
+    document.addEventListener("mousedown", handleClickOutside)
+    return () => document.removeEventListener("mousedown", handleClickOutside)
+  }, [])
+
+  // Get initials from email (first 2 chars, uppercase)
+  const initials = isLoading
+    ? "..."
+    : user?.email?.slice(0, 2).toUpperCase() ?? "??"
 
   return (
     <div className="min-h-screen bg-bg">
@@ -117,17 +123,6 @@ export function AdminShell({ children }: AdminShellProps) {
             </ul>
           </nav>
 
-          {/* Logout */}
-          <div className="border-t border-border p-3">
-            <button
-              onClick={handleLogout}
-              disabled={isLoggingOut}
-              className="flex w-full items-center gap-3 rounded-[10px] px-3 py-2.5 text-sm font-medium text-muted transition-colors hover:bg-bg hover:text-ink disabled:opacity-50"
-            >
-              <LogOut className="h-5 w-5" strokeWidth={1.6} />
-              {isLoggingOut ? "Saliendo..." : "Cerrar sesión"}
-            </button>
-          </div>
         </div>
       </aside>
 
@@ -160,8 +155,33 @@ export function AdminShell({ children }: AdminShellProps) {
                 ⌘K
               </kbd>
             </div>
-            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-ink font-semibold text-white">
-              DC
+            {/* Avatar dropdown */}
+            <div className="relative" ref={dropdownRef}>
+              <button
+                onClick={() => setDropdownOpen(!dropdownOpen)}
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-ink font-semibold text-white transition-opacity hover:opacity-80"
+                aria-label="User menu"
+              >
+                {initials}
+              </button>
+              {dropdownOpen && (
+                <div className="absolute right-0 top-full mt-2 w-56 rounded-lg border border-border bg-surface-2 py-1 shadow-lg">
+                  <div className="truncate px-3 py-2 text-sm text-ink">
+                    {user?.email ?? "..."}
+                  </div>
+                  <div className="my-1 border-t border-border" />
+                  <button
+                    onClick={() => {
+                      setDropdownOpen(false)
+                      logout()
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-sm text-muted transition-colors hover:bg-bg hover:text-ink"
+                  >
+                    <LogOut className="h-4 w-4" />
+                    Cerrar sesión
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </header>

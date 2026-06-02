@@ -1,6 +1,6 @@
-"""PDF generation router for internal API calls.
+"""DOCX generation router for internal API calls.
 
-Handles PDF generation requests from the web frontend.
+Handles DOCX generation requests from the web frontend.
 This is an internal endpoint called server-side after payment confirmation.
 """
 
@@ -17,15 +17,13 @@ from db import get_db, Optimization
 
 # Valid template names
 TemplateName = Literal["clasico", "moderno", "ejecutivo"]
-from services.pdf_generator import (
-    PDFGenerationError,
-    generate_pdf,
-    upload_to_storage,
+from services.docx_generator import (
+    DocxGenerationError,
+    generate_docx,
 )
 
-# Check if we're in dev mode (no Supabase)
-SUPABASE_URL = os.getenv("SUPABASE_URL")
-IS_DEV_MODE = not SUPABASE_URL
+# DOCX MIME type constant
+DOCX_MIME_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 router = APIRouter(prefix="/pdf", tags=["pdf"])
 
@@ -34,19 +32,19 @@ INTERNAL_API_KEY = os.getenv("INTERNAL_API_KEY", "dev-internal-key")
 
 
 class GeneratePDFRequest(BaseModel):
-    """Request model for PDF generation."""
+    """Request model for DOCX generation (legacy name for API compatibility)."""
 
     optimization_id: str = Field(description="ID of the optimization record")
     user_id: str = Field(description="ID of the user")
     optimized_cv: dict[str, Any] = Field(
         description="The cv_optimizado section from Claude analysis"
     )
-    user_name: str | None = Field(default=None, description="User's name for PDF header")
-    user_email: str | None = Field(default=None, description="User's email for PDF header")
+    user_name: str | None = Field(default=None, description="User's name for DOCX header")
+    user_email: str | None = Field(default=None, description="User's email for DOCX header")
 
 
 class GeneratePDFResponse(BaseModel):
-    """Response model for PDF generation."""
+    """Response model for DOCX generation (legacy name for API compatibility)."""
 
     success: bool
     storage_path: str | None = None
@@ -72,17 +70,19 @@ async def generate_pdf_endpoint(
     request: GeneratePDFRequest,
     x_internal_key: str = Header(alias="X-Internal-Key"),
 ) -> GeneratePDFResponse:
-    """Generate a PDF from optimized CV content and upload to storage.
+    """Generate a DOCX from optimized CV content.
 
     This is an internal endpoint called by the web backend after payment.
     Requires X-Internal-Key header for authentication.
 
+    Note: Legacy endpoint name kept for API compatibility. Now generates DOCX.
+
     Args:
-        request: PDF generation request with optimization data
+        request: DOCX generation request with optimization data
         x_internal_key: Internal API key for authentication
 
     Returns:
-        Response with storage path or error
+        Response with success status
 
     Raises:
         HTTPException: 401 if unauthorized, 500 on generation failure
@@ -95,41 +95,30 @@ async def generate_pdf_endpoint(
         )
 
     try:
-        # Generate PDF
-        pdf_bytes = generate_pdf(
+        # Generate DOCX (validates the data is correct)
+        docx_buffer = generate_docx(
             optimized_cv=request.optimized_cv,
             user_name=request.user_name,
             user_email=request.user_email,
         )
 
-        # Upload to Supabase Storage
-        storage_path = await upload_to_storage(
-            pdf_bytes=pdf_bytes,
-            user_id=request.user_id,
-            optimization_id=request.optimization_id,
-        )
-
+        # For now, we don't upload to storage - download is generated on-demand
+        # This simplifies the MVP and avoids storage costs
         return GeneratePDFResponse(
             success=True,
-            storage_path=storage_path,
+            storage_path=f"generated/{request.optimization_id}.docx",
         )
 
-    except PDFGenerationError as e:
+    except DocxGenerationError as e:
         return GeneratePDFResponse(
             success=False,
             error=e.message,
         )
 
     except Exception as e:
-        # In dev mode, Supabase upload will fail - that's expected
-        if IS_DEV_MODE and "storage" in str(e).lower():
-            return GeneratePDFResponse(
-                success=True,
-                storage_path=f"dev/{request.optimization_id}.pdf",
-            )
         return GeneratePDFResponse(
             success=False,
-            error="Error interno generando PDF",
+            error="Error interno generando DOCX",
         )
 
 
@@ -138,10 +127,10 @@ async def generate_pdf_download(
     request: GeneratePDFRequest,
     x_internal_key: str = Header(alias="X-Internal-Key"),
 ) -> Response:
-    """Generate a PDF and return it directly as a download.
+    """Generate a DOCX and return it directly as a download.
     
-    This endpoint is for dev mode where Supabase Storage is not available.
-    Returns the PDF bytes directly instead of uploading to storage.
+    Note: Legacy endpoint name kept for API compatibility. Now generates DOCX.
+    Returns the DOCX bytes directly for immediate download.
     """
     # Validate internal API key
     if x_internal_key != INTERNAL_API_KEY:
@@ -151,22 +140,22 @@ async def generate_pdf_download(
         )
 
     try:
-        # Generate PDF
-        pdf_bytes = generate_pdf(
+        # Generate DOCX
+        docx_buffer = generate_docx(
             optimized_cv=request.optimized_cv,
             user_name=request.user_name,
             user_email=request.user_email,
         )
 
         return Response(
-            content=pdf_bytes,
-            media_type="application/pdf",
+            content=docx_buffer.getvalue(),
+            media_type=DOCX_MIME_TYPE,
             headers={
-                "Content-Disposition": f'attachment; filename="cv-optimizado-{request.optimization_id[:8]}.pdf"',
+                "Content-Disposition": f'attachment; filename="cv-optimizado-{request.optimization_id[:8]}.docx"',
             },
         )
 
-    except PDFGenerationError as e:
+    except DocxGenerationError as e:
         raise HTTPException(
             status_code=500,
             detail=e.message,
@@ -177,30 +166,21 @@ async def generate_pdf_download(
 async def update_template(
     optimization_id: str,
     request: UpdateTemplateRequest,
-    x_internal_key: str = Header(alias="X-Internal-Key"),
     db: AsyncSession = Depends(get_db),
 ) -> UpdateTemplateResponse:
     """Update the template for an optimization.
 
-    This endpoint allows updating the template selection after the initial
-    optimization was created. Used by the frontend template selector.
+    This endpoint allows updating the template selection before payment.
+    No authentication required - this is a pre-payment action.
 
     Args:
         optimization_id: ID of the optimization record
         request: Template update request
-        x_internal_key: Internal API key for authentication
         db: Database session
 
     Returns:
         Response with updated template or error
     """
-    # Validate internal API key
-    if x_internal_key != INTERNAL_API_KEY:
-        raise HTTPException(
-            status_code=401,
-            detail="Token inválido",
-        )
-
     try:
         # Get optimization from database
         result = await db.execute(
@@ -238,17 +218,19 @@ async def download_pdf(
     optimization_id: str,
     db: AsyncSession = Depends(get_db),
 ) -> Response:
-    """Download the optimized CV as PDF.
+    """Download the optimized CV as DOCX.
 
-    Generates a PDF from the optimized_cv_json stored in the database.
+    Generates a DOCX from the optimized_cv_json stored in the database.
     No authentication required - access control is handled by the Next.js proxy.
+
+    Note: Legacy endpoint name kept for API compatibility. Now generates DOCX.
 
     Args:
         optimization_id: ID of the optimization record
         db: Database session
 
     Returns:
-        PDF file as download
+        DOCX file as download
 
     Raises:
         HTTPException: 404 if not found, 400 if no optimized CV, 500 on error
@@ -292,8 +274,8 @@ async def download_pdf(
         # Get template from optimization record (defaults to "clasico")
         template_name = getattr(opt, "template", "clasico") or "clasico"
 
-        # Generate PDF with the selected template
-        pdf_bytes = generate_pdf(
+        # Generate DOCX with the selected template
+        docx_buffer = generate_docx(
             optimized_cv=optimized_cv,
             user_name=user_name,
             user_email=user_email,
@@ -303,11 +285,11 @@ async def download_pdf(
         # Create filename from cargo or generic
         cargo = opt.cargo or "optimizado"
         safe_cargo = cargo.replace(" ", "_")[:30]
-        filename = f"CV_{safe_cargo}.pdf"
+        filename = f"CV_{safe_cargo}.docx"
 
         return Response(
-            content=pdf_bytes,
-            media_type="application/pdf",
+            content=docx_buffer.getvalue(),
+            media_type=DOCX_MIME_TYPE,
             headers={
                 "Content-Disposition": f'attachment; filename="{filename}"',
             },
@@ -315,7 +297,7 @@ async def download_pdf(
 
     except HTTPException:
         raise
-    except PDFGenerationError as e:
+    except DocxGenerationError as e:
         raise HTTPException(
             status_code=500,
             detail=e.message,
@@ -323,5 +305,5 @@ async def download_pdf(
     except Exception as e:
         raise HTTPException(
             status_code=500,
-            detail=f"Error generando PDF: {str(e)}",
+            detail=f"Error generando DOCX: {str(e)}",
         )

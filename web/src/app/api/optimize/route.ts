@@ -1,20 +1,28 @@
 import { NextRequest } from "next/server";
-import { auth, generateApiToken } from "@/lib/auth";
+import { auth, generateApiToken, generateDevToken } from "@/lib/auth";
+import { isDevMode } from "@/lib/db";
 
 const FASTAPI_URL = process.env.FASTAPI_URL ?? "http://localhost:8000";
 
 export async function POST(request: NextRequest) {
   try {
-    // Get session
+    let apiToken: string;
+
+    // Get session (optional in dev mode)
     const session = await auth();
-    if (!session?.user) {
+
+    if (session?.user) {
+      // Authenticated user
+      const user = session.user as { id: string; email: string };
+      apiToken = await generateApiToken(user.id, user.email);
+    } else if (isDevMode()) {
+      // Dev mode: allow anonymous access for testing
+      console.log("[DEV] Anonymous access to /api/optimize");
+      apiToken = await generateDevToken();
+    } else {
+      // Production: require auth
       return Response.json({ error: "No autenticado" }, { status: 401 });
     }
-
-    const user = session.user as { id: string; email: string };
-
-    // Generate JWT for FastAPI
-    const apiToken = await generateApiToken(user.id, user.email);
 
     // Get form data from request
     const formData = await request.formData();
@@ -40,6 +48,8 @@ export async function POST(request: NextRequest) {
     if (cargo) apiFormData.append("cargo", cargo);
     if (empresa) apiFormData.append("empresa", empresa);
 
+    console.log(`[Proxy] Forwarding to ${FASTAPI_URL}/analyze`);
+
     const response = await fetch(`${FASTAPI_URL}/analyze`, {
       method: "POST",
       headers: {
@@ -50,6 +60,7 @@ export async function POST(request: NextRequest) {
 
     if (!response.ok) {
       const errorText = await response.text();
+      console.error(`[Proxy] FastAPI error ${response.status}:`, errorText);
       let errorMessage: string;
       try {
         const errorData = JSON.parse(errorText);

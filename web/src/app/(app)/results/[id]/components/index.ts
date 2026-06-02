@@ -1,0 +1,6 @@
+export { HeroScoreCard } from "./hero-score-card"
+export { ResultTabs } from "./result-tabs"
+export { CvPreview } from "./cv-preview"
+export { KeywordsView } from "./keywords-view"
+export { MejorasView } from "./mejoras-view"
+export { PaywallCard } from "./paywall-card"

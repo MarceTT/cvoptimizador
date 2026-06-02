@@ -39,11 +39,13 @@ export type AnalysisStage =
  */
 export interface SSEEvent {
   type: SSEEventType;
-  data: {
+  data?: {
     /** Current processing stage */
     stage?: AnalysisStage;
     /** Progress percentage (0-100) */
     progress?: number;
+    /** Optimization ID (when type is 'result') */
+    id?: string;
     /** Final analysis result (when type is 'result') */
     result?: AnalysisResult;
     /** Error message (when type is 'error') */

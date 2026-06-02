@@ -1,67 +1,154 @@
 @import "tailwindcss";
 
 @theme {
-  /* Primary - Azul profesional */
-  --color-primary: oklch(0.55 0.2 250);
-  --color-primary-foreground: oklch(0.98 0 0);
+  /* ===== CVOptimizador Design System ===== */
   
-  /* Secondary */
-  --color-secondary: oklch(0.96 0.01 250);
-  --color-secondary-foreground: oklch(0.25 0.02 250);
+  /* Fonts */
+  --font-sans: var(--font-geist), system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
   
-  /* Accent - Verde éxito */
-  --color-accent: oklch(0.65 0.18 145);
-  --color-accent-foreground: oklch(0.98 0 0);
+  /* Background */
+  --color-bg: #F4F1E8;        /* Bone cream - fondo principal */
+  --color-bg-2: #ECE7D8;      /* Fondo secundario, hover */
   
-  /* Destructive */
-  --color-destructive: oklch(0.55 0.22 25);
-  --color-destructive-foreground: oklch(0.98 0 0);
+  /* Surface */
+  --color-surface: #FFFFFF;   /* Cards, inputs */
+  --color-surface-2: #FAF8F1; /* Cards anidadas, headers de tabla */
+  
+  /* Ink (texto) */
+  --color-ink: #0F0F0F;       /* Texto principal, botones primarios */
+  --color-ink-2: #1A1A1A;     /* Variante ligeramente más clara */
   
   /* Muted */
-  --color-muted: oklch(0.96 0.005 250);
-  --color-muted-foreground: oklch(0.45 0.02 250);
+  --color-muted: #6B6862;     /* Texto secundario */
+  --color-muted-2: #908C82;   /* Texto terciario / labels */
   
-  /* Background & Foreground */
-  --color-background: oklch(0.995 0 0);
-  --color-foreground: oklch(0.12 0.02 250);
+  /* Border */
+  --color-border: #E1DBC8;        /* Bordes finos */
+  --color-border-strong: #C9C2AB; /* Bordes con más presencia */
   
-  /* Card */
-  --color-card: oklch(1 0 0);
-  --color-card-foreground: oklch(0.12 0.02 250);
+  /* Accent - Mint eléctrico */
+  --color-accent: #0FE89E;        /* Accent primario */
+  --color-accent-dark: #0BC587;   /* Hover del accent */
+  --color-accent-ink: #052B1F;    /* Texto sobre fondo accent */
+  --color-accent-soft: #D6FBEB;   /* Backgrounds suaves */
   
-  /* Border & Input */
-  --color-border: oklch(0.91 0.005 250);
-  --color-input: oklch(0.91 0.005 250);
-  --color-ring: oklch(0.55 0.2 250);
+  /* Danger */
+  --color-danger: #E5484D;
+  --color-danger-soft: #FBE3E4;
   
-  /* Radius */
-  --radius-sm: 0.375rem;
-  --radius-md: 0.5rem;
-  --radius-lg: 0.75rem;
-  --radius-xl: 1rem;
+  /* Warning */
+  --color-warning: #F2A93B;
+  --color-warning-soft: #FCEED2;
+  
+  /* Info */
+  --color-info: #4F8BFF;
+  --color-info-soft: #DDE8FF;
+  
+  /* Radii */
+  --radius-sm: 6px;
+  --radius-md: 10px;      /* Botones, inputs */
+  --radius-lg: 14px;      /* Cards default */
+  --radius-xl: 16px;      /* Cards grandes */
+  --radius-2xl: 20px;     /* Cards destacadas */
+  --radius-full: 999px;   /* Pills, badges, avatares */
+  
+  /* Shadows - muy suaves */
+  --shadow-1: 0 1px 0 rgba(15,15,15,0.04), 0 1px 2px rgba(15,15,15,0.04);
+  --shadow-2: 0 4px 16px rgba(15,15,15,0.06), 0 1px 2px rgba(15,15,15,0.04);
+  --shadow-3: 0 12px 32px rgba(15,15,15,0.08), 0 2px 8px rgba(15,15,15,0.04);
+  
+  /* Spacing - múltiplos de 4 (Tailwind default) */
+  
+  /* Animation timing */
+  --ease-out-expo: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 @layer base {
   * {
-    @apply border-border;
+    border-color: var(--color-border);
   }
   
   body {
-    @apply bg-background text-foreground antialiased;
     font-feature-settings: "rlig" 1, "calt" 1;
   }
   
-  h1, h2, h3, h4, h5, h6 {
-    @apply tracking-tight;
+  /* Headings con letter-spacing tight */
+  h1 {
+    letter-spacing: -0.03em;
+  }
+  
+  h2, h3 {
+    letter-spacing: -0.02em;
+  }
+  
+  h4, h5, h6 {
+    letter-spacing: -0.01em;
+  }
+}
+
+@layer components {
+  /* Label mono uppercase - patrón que se repite en TODO el producto */
+  .label {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--color-muted);
+    font-weight: 500;
+  }
+  
+  /* Highlighter effect para "optimizado" */
+  .highlighter {
+    background-color: var(--color-accent);
+    color: var(--color-accent-ink);
+    padding: 0.02em 0.25em;
+    border-radius: 0.18em;
+    transform: rotate(-1.2deg);
+    display: inline-block;
   }
 }
 
 @layer utilities {
-  .text-balance {
-    text-wrap: balance;
+  /* Transiciones estándar */
+  .transition-default {
+    transition: all 120ms ease;
   }
   
-  .gradient-text {
-    @apply bg-gradient-to-r from-primary to-accent bg-clip-text text-transparent;
+  /* Animación de progress/rings */
+  .animate-progress {
+    transition: all 500ms var(--ease-out-expo);
+  }
+  
+  /* Fade up para elementos que aparecen */
+  .animate-fade-up {
+    animation: fade-up 400ms var(--ease-out-expo);
+  }
+  
+  @keyframes fade-up {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+  
+  /* Pulse dot para indicador live */
+  .animate-pulse-dot {
+    animation: pulse-dot 1.6s ease-in-out infinite;
+  }
+  
+  @keyframes pulse-dot {
+    0%, 100% {
+      transform: scale(0.9);
+      opacity: 0.5;
+    }
+    50% {
+      transform: scale(1);
+      opacity: 1;
+    }
   }
 }

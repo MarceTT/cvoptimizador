@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "crypto";
+import { createHash } from "crypto";
 import type { PaymentStatus } from "@cvoptimizador/types";
 
 /**
@@ -75,29 +75,14 @@ export function generateIdempotencyKey(
 
 /**
  * Create a WebPay transaction.
- * In MVP/integration mode, this returns mock data.
- * In production, this calls the actual WebPay API.
+ * Calls the actual WebPay API (integration or production based on config).
  */
 export async function createWebPayTransaction(
   params: CreateTransactionParams
 ): Promise<TransactionResult> {
   const { amount, orderId, returnUrl, sessionId } = params;
 
-  // For MVP, use mock/sandbox mode
-  if (WEBPAY_CONFIG.environment === "integration") {
-    // Generate a mock token that looks like a real WebPay token
-    const mockToken = `01ab${randomUUID().replace(/-/g, "").slice(0, 60)}`;
-    
-    // Return mock WebPay redirect URL
-    // In sandbox, this would go to Transbank's integration environment
-    return {
-      token: mockToken,
-      url: `${WEBPAY_CONFIG.baseUrl}/webpayserver/initTransaction?token_ws=${mockToken}`,
-    };
-  }
-
-  // Production mode - actual WebPay API call
-  // This would use the transbank-sdk in a real implementation
+  // Call WebPay API (works for both integration and production)
   const response = await fetch(`${WEBPAY_CONFIG.baseUrl}/rswebpaytransaction/api/webpay/v1.2/transactions`, {
     method: "POST",
     headers: {
@@ -129,60 +114,12 @@ export async function createWebPayTransaction(
 
 /**
  * Confirm a WebPay transaction after user returns from payment.
- * In MVP/integration mode, this simulates WebPay responses based on token patterns.
+ * Calls the actual WebPay API to commit the transaction.
  */
 export async function confirmWebPayTransaction(
   token: string
 ): Promise<WebPayConfirmResponse> {
-  // For MVP, simulate different responses based on token patterns
-  // This allows testing different flows without real WebPay
-  if (WEBPAY_CONFIG.environment === "integration") {
-    // Simulate delay
-    await new Promise((resolve) => setTimeout(resolve, 500));
-
-    // Token patterns for testing different scenarios:
-    // - Tokens starting with "fail" → FAILED
-    // - Tokens starting with "null" → NULLIFIED (user cancelled)
-    // - Tokens starting with "time" → TIMEOUT
-    // - All others → AUTHORIZED (success)
-    
-    if (token.toLowerCase().startsWith("fail")) {
-      return {
-        responseCode: -1,
-        status: "FAILED",
-        amount: 0,
-      };
-    }
-
-    if (token.toLowerCase().startsWith("null")) {
-      return {
-        responseCode: -2,
-        status: "NULLIFIED",
-        amount: 0,
-      };
-    }
-
-    if (token.toLowerCase().startsWith("time")) {
-      return {
-        responseCode: -3,
-        status: "TIMEOUT",
-        amount: 0,
-      };
-    }
-
-    // Default: successful payment
-    return {
-      responseCode: 0,
-      status: "AUTHORIZED",
-      amount: 2990,
-      authorizationCode: `AUTH${Date.now().toString().slice(-6)}`,
-      paymentTypeCode: "VN", // Venta Normal
-      cardNumber: "****1234",
-      transactionDate: new Date().toISOString(),
-    };
-  }
-
-  // Production mode - actual WebPay API call
+  // Call WebPay commit API (works for both integration and production)
   const response = await fetch(
     `${WEBPAY_CONFIG.baseUrl}/rswebpaytransaction/api/webpay/v1.2/transactions/${token}`,
     {
@@ -274,22 +211,9 @@ export function isTransactionExpired(createdAt: string): boolean {
  * Expire pending transactions older than 10 minutes.
  * This is a utility function - in production, run as a cron job.
  */
-export async function expirePendingTransactions(
-  supabase: ReturnType<typeof import("./supabase").createAdminClient>
-): Promise<number> {
-  const tenMinutesAgo = new Date(Date.now() - 10 * 60 * 1000).toISOString();
-
-  const { data, error } = await supabase
-    .from("payments")
-    .update({ status: "failed" })
-    .eq("status", "pending")
-    .lt("created_at", tenMinutesAgo)
-    .select("id");
-
-  if (error) {
-    console.error("Error expiring transactions:", error);
-    return 0;
-  }
-
-  return data?.length ?? 0;
+export async function expirePendingTransactions(): Promise<number> {
+  // This function is duplicated in cleanup.ts for better organization
+  // Import from cleanup.ts instead of maintaining two versions
+  const { expirePendingTransactions: cleanupExpire } = await import("./cleanup");
+  return cleanupExpire();
 }

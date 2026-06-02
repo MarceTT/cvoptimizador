@@ -97,12 +97,21 @@ model Optimization {
   created_at        DateTime  @default(now())
   expires_at        DateTime  @default(dbgenerated("now() + interval '7 days'"))
 
+  // LLM cost tracking
+  tokens_input      Int?
+  tokens_output     Int?
+  llm_cost_usd      Decimal?  @db.Decimal(10, 6)
+  llm_duration_ms   Int?
+  llm_model         String?
+
   user     User?     @relation(fields: [user_id], references: [id])
   payments Payment[]
 
   @@index([user_id], name: "idx_opt_user")
   @@index([expires_at], name: "idx_opt_expires")
   @@index([status], name: "idx_opt_status")
+  @@index([created_at], name: "idx_opt_created_at")
+  @@index([llm_model], name: "idx_opt_llm_model")
   @@map("optimizations")
 }
 
