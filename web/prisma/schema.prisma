@@ -1,0 +1,161 @@
+// CVOptimizador Prisma Schema
+// Maps to existing PostgreSQL tables used by FastAPI backend
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// =============================================================================
+// AUTH TABLES (NextAuth.js)
+// =============================================================================
+
+model User {
+  id            String    @id @default(uuid())
+  email         String    @unique
+  password      String?   // Hashed password for email/password auth (null for OAuth users)
+  trial_used_at DateTime?
+  created_at    DateTime  @default(now())
+  deleted_at    DateTime?
+
+  // NextAuth fields (optional for compatibility)
+  name          String?
+  emailVerified DateTime? @map("email_verified")
+  image         String?
+
+  accounts      Account[]
+  sessions      Session[]
+  optimizations Optimization[]
+  payments      Payment[]
+
+  @@map("users")
+}
+
+model Account {
+  id                String  @id @default(uuid())
+  userId            String  @map("user_id")
+  type              String
+  provider          String
+  providerAccountId String  @map("provider_account_id")
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(uuid())
+  sessionToken String   @unique @map("session_token")
+  userId       String   @map("user_id")
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+// =============================================================================
+// BUSINESS TABLES (Shared with FastAPI backend)
+// =============================================================================
+
+model Optimization {
+  id                String    @id @default(uuid())
+  user_id           String?
+  original_cv_text  String    @db.Text
+  job_description   String    @db.Text
+  cargo             String?
+  empresa           String?
+  optimized_cv_json Json?
+  score_before      Int?
+  score_after       Int?
+  keywords_added    String[]
+  keywords_existing String[]
+  keywords_missing  String[]
+  suggestions       String[]
+  pdf_storage_path  String?
+  template          String    @default("clasico")
+  status            String    @default("pending")
+  created_at        DateTime  @default(now())
+  expires_at        DateTime  @default(dbgenerated("now() + interval '7 days'"))
+
+  // LLM cost tracking
+  tokens_input      Int?
+  tokens_output     Int?
+  llm_cost_usd      Decimal?  @db.Decimal(10, 6)
+  llm_duration_ms   Int?
+  llm_model         String?
+
+  user     User?     @relation(fields: [user_id], references: [id])
+  payments Payment[]
+
+  @@index([user_id], name: "idx_opt_user")
+  @@index([expires_at], name: "idx_opt_expires")
+  @@index([status], name: "idx_opt_status")
+  @@index([created_at], name: "idx_opt_created_at")
+  @@index([llm_model], name: "idx_opt_llm_model")
+  @@map("optimizations")
+}
+
+model Payment {
+  id              String    @id @default(uuid())
+  optimization_id String?
+  user_id         String?
+  amount          Int       @default(2990)
+  currency        String    @default("CLP")
+  webpay_token    String?
+  webpay_order    String?
+  status          String    @default("pending")
+  idempotency_key String    @unique
+  created_at      DateTime  @default(now())
+  confirmed_at    DateTime?
+
+  optimization Optimization? @relation(fields: [optimization_id], references: [id])
+  user         User?         @relation(fields: [user_id], references: [id])
+
+  @@index([optimization_id], name: "idx_pay_opt")
+  @@index([user_id], name: "idx_pay_user")
+  @@index([status], name: "idx_pay_status")
+  @@map("payments")
+}
+
+model RateLimit {
+  key          String   @id
+  count        Int      @default(1)
+  window_start DateTime @default(now())
+
+  @@map("rate_limits")
+}
+
+// =============================================================================
+// ADMIN AUTH (Separate from NextAuth - JWT-based)
+// =============================================================================
+
+model AdminUser {
+  id                 String    @id @default(cuid())
+  email              String    @unique
+  password_hash      String
+  refresh_token_hash String?
+  created_at         DateTime  @default(now())
+  last_login_at      DateTime?
+
+  @@map("admin_users")
+}

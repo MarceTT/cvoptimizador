@@ -1,4 +1,4 @@
-import { createAdminClient, hasUsedTrial, markTrialUsed } from "./supabase";
+import { prisma, hasUsedTrial, markTrialUsed } from "./db";
 
 /**
  * Trial enforcement result
@@ -52,15 +52,14 @@ export async function requiresPayment(
   userId: string,
   optimizationId: string
 ): Promise<{ required: boolean; reason: string }> {
-  const supabase = createAdminClient();
-
   // Check if already paid
-  const { data: payment } = await supabase
-    .from("payments")
-    .select("id, status")
-    .eq("optimization_id", optimizationId)
-    .eq("status", "authorized")
-    .single();
+  const payment = await prisma.payment.findFirst({
+    where: {
+      optimization_id: optimizationId,
+      status: "authorized",
+    },
+    select: { id: true, status: true },
+  });
 
   if (payment) {
     return { required: false, reason: "already_paid" };
@@ -68,7 +67,7 @@ export async function requiresPayment(
 
   // Check trial eligibility
   const trialCheck = await checkTrialEligibility(userId);
-  
+
   if (trialCheck.isEligible) {
     return { required: false, reason: "trial_eligible" };
   }
@@ -84,18 +83,13 @@ export async function getTrialStatus(userId: string): Promise<{
   used: boolean;
   usedAt: string | null;
 }> {
-  const supabase = createAdminClient();
-
-  const { data } = await supabase
-    .from("users")
-    .select("trial_used_at")
-    .eq("id", userId)
-    .single();
-
-  const user = data as { trial_used_at: string | null } | null;
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { trial_used_at: true },
+  });
 
   return {
     used: user?.trial_used_at !== null,
-    usedAt: user?.trial_used_at ?? null,
+    usedAt: user?.trial_used_at?.toISOString() ?? null,
   };
 }

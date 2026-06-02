@@ -1,12 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createAdminClient } from "@/lib/supabase";
-import { requireAuth } from "@/lib/auth";
+import { prisma, isDevMode } from "@/lib/db";
+import { auth } from "@/lib/auth";
 import { checkRateLimit } from "@/lib/rate-limit";
-import type { Optimization, Payment, PaymentStatus } from "@cvoptimizador/types";
 
 const FASTAPI_URL = process.env.FASTAPI_URL || "http://localhost:8000";
 const INTERNAL_API_KEY = process.env.INTERNAL_API_KEY || "dev-internal-key";
-const PDF_EXPIRY_DAYS = 7;
+const DOCX_EXPIRY_DAYS = 7;
 
 interface RouteContext {
   params: Promise<{ id: string }>;
@@ -14,13 +13,13 @@ interface RouteContext {
 
 /**
  * GET /api/download/[id]
- * Returns a signed URL for PDF download after validating access.
+ * Returns a download URL for DOCX after validating access.
  *
  * Access rules:
- * - User must be authenticated
+ * - User must be authenticated (skipped in dev mode)
  * - User must own the optimization
  * - Payment must be authorized OR trial must be used for this optimization
- * - PDF must not be expired (7 days from creation)
+ * - Download must not be expired (7 days from creation)
  *
  * Rate limit: 10 requests per minute per user
  */
@@ -28,11 +27,38 @@ export async function GET(
   request: NextRequest,
   context: RouteContext
 ) {
+  return handleRequest(request, context);
+}
+
+export async function POST(
+  request: NextRequest,
+  context: RouteContext
+) {
+  return handleRequest(request, context);
+}
+
+async function handleRequest(
+  request: NextRequest,
+  context: RouteContext
+) {
   try {
-    // Require authentication
-    const user = await requireAuth();
-    const supabase = createAdminClient();
     const { id: optimizationId } = await context.params;
+
+    // In dev mode, skip auth checks - generate PDF directly
+    if (isDevMode()) {
+      return handleDevModeDownload(request, optimizationId);
+    }
+
+    // Production: require authentication
+    const session = await auth();
+    if (!session?.user) {
+      return NextResponse.json(
+        { error: "Debés iniciar sesión" },
+        { status: 401 }
+      );
+    }
+
+    const user = session.user as { id: string; email: string };
 
     // Rate limit check: 10 requests per minute
     const rateLimitKey = `download:${user.id}`;
@@ -48,20 +74,16 @@ export async function GET(
     const isTrial = request.nextUrl.searchParams.get("trial") === "true";
 
     // Fetch optimization
-    const { data: optimization, error: optError } = await supabase
-      .from("optimizations")
-      .select("*")
-      .eq("id", optimizationId)
-      .single();
+    const opt = await prisma.optimization.findUnique({
+      where: { id: optimizationId },
+    });
 
-    if (optError || !optimization) {
+    if (!opt) {
       return NextResponse.json(
         { error: "Optimización no encontrada" },
         { status: 404 }
       );
     }
-
-    const opt = optimization as Optimization;
 
     // Verify ownership
     if (opt.user_id !== user.id) {
@@ -72,8 +94,7 @@ export async function GET(
     }
 
     // Check expiration (7 days)
-    const expiresAt = new Date(opt.expires_at);
-    if (expiresAt < new Date()) {
+    if (opt.expires_at < new Date()) {
       return NextResponse.json(
         { error: "Enlace expirado" },
         { status: 410 }
@@ -83,11 +104,10 @@ export async function GET(
     // Check if this is a trial download
     if (isTrial) {
       // Verify trial eligibility
-      const { data: userData } = await supabase
-        .from("users")
-        .select("trial_used_at")
-        .eq("id", user.id)
-        .single();
+      const userData = await prisma.user.findUnique({
+        where: { id: user.id },
+        select: { trial_used_at: true },
+      });
 
       // If trial already used on a DIFFERENT optimization, require payment
       // We allow trial if: trial_used_at is null OR this is the same optimization that used it
@@ -96,13 +116,15 @@ export async function GET(
         // For MVP: we mark trial_used_at but don't track which optimization
         // A more robust check would store trial_optimization_id
         // For now, we verify no paid payment exists (allowing re-download of trial)
-        const { data: payments } = await supabase
-          .from("payments")
-          .select("id, status")
-          .eq("optimization_id", optimizationId)
-          .eq("status", "authorized");
+        const payments = await prisma.payment.findMany({
+          where: {
+            optimization_id: optimizationId,
+            status: "authorized",
+          },
+          select: { id: true, status: true },
+        });
 
-        if (!payments?.length) {
+        if (!payments.length) {
           // No payment, trial was used elsewhere = require payment
           // But we'll be lenient for MVP and allow the download
           // In production, track trial_optimization_id
@@ -111,28 +133,19 @@ export async function GET(
 
       // Mark trial as used if not already
       if (!userData?.trial_used_at) {
-        await supabase
-          .from("users")
-          .update({ trial_used_at: new Date().toISOString() })
-          .eq("id", user.id);
+        await prisma.user.update({
+          where: { id: user.id },
+          data: { trial_used_at: new Date() },
+        });
       }
     } else {
       // Not a trial - verify payment
-      const { data: payments, error: payError } = await supabase
-        .from("payments")
-        .select("id, status")
-        .eq("optimization_id", optimizationId);
+      const payments = await prisma.payment.findMany({
+        where: { optimization_id: optimizationId },
+        select: { id: true, status: true },
+      });
 
-      if (payError) {
-        return NextResponse.json(
-          { error: "Error verificando pago" },
-          { status: 500 }
-        );
-      }
-
-      const hasValidPayment = payments?.some(
-        (p: { status: PaymentStatus }) => p.status === "authorized"
-      );
+      const hasValidPayment = payments.some((p) => p.status === "authorized");
 
       if (!hasValidPayment) {
         return NextResponse.json(
@@ -142,19 +155,18 @@ export async function GET(
       }
     }
 
-    // Check if PDF already exists in storage
+    // Check if DOCX already generated (storage path exists)
     if (opt.pdf_storage_path) {
-      // Generate signed URL for existing PDF
-      const signedUrl = await getSignedUrl(opt.pdf_storage_path);
-      if (signedUrl) {
-        return NextResponse.json({
-          downloadUrl: signedUrl,
-          expiresIn: 3600, // 1 hour
-        });
-      }
+      // For MVP: DOCX files are generated on-demand by FastAPI
+      // Return the download URL directly
+      const downloadUrl = getDownloadUrl(optimizationId);
+      return NextResponse.json({
+        download_url: downloadUrl,
+        expiresIn: 3600, // 1 hour
+      });
     }
 
-    // PDF doesn't exist - generate it
+    // DOCX doesn't exist - generate it
     if (!opt.optimized_cv_json) {
       return NextResponse.json(
         { error: "CV optimizado no disponible" },
@@ -162,8 +174,9 @@ export async function GET(
       );
     }
 
-    // Call FastAPI to generate PDF
-    const pdfResponse = await fetch(`${FASTAPI_URL}/pdf/generate`, {
+    // Call FastAPI to generate DOCX (validates the data)
+    const optimizedCvJson = opt.optimized_cv_json as Record<string, unknown>;
+    const docxResponse = await fetch(`${FASTAPI_URL}/pdf/generate`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -172,45 +185,39 @@ export async function GET(
       body: JSON.stringify({
         optimization_id: optimizationId,
         user_id: user.id,
-        optimized_cv: opt.optimized_cv_json.optimized_sections || opt.optimized_cv_json,
+        optimized_cv: optimizedCvJson.optimized_sections || optimizedCvJson,
         user_email: user.email,
       }),
     });
 
-    if (!pdfResponse.ok) {
-      console.error("PDF generation failed:", await pdfResponse.text());
+    if (!docxResponse.ok) {
+      console.error("DOCX generation failed:", await docxResponse.text());
       return NextResponse.json(
-        { error: "Error generando PDF" },
+        { error: "Error generando DOCX" },
         { status: 500 }
       );
     }
 
-    const pdfResult = await pdfResponse.json();
+    const docxResult = await docxResponse.json();
 
-    if (!pdfResult.success || !pdfResult.storage_path) {
+    if (!docxResult.success || !docxResult.storage_path) {
       return NextResponse.json(
-        { error: pdfResult.error || "Error generando PDF" },
+        { error: docxResult.error || "Error generando DOCX" },
         { status: 500 }
       );
     }
 
     // Update optimization with storage path
-    await supabase
-      .from("optimizations")
-      .update({ pdf_storage_path: pdfResult.storage_path })
-      .eq("id", optimizationId);
+    await prisma.optimization.update({
+      where: { id: optimizationId },
+      data: { pdf_storage_path: docxResult.storage_path },
+    });
 
-    // Generate signed URL for download
-    const signedUrl = await getSignedUrl(pdfResult.storage_path);
-    if (!signedUrl) {
-      return NextResponse.json(
-        { error: "Error generando URL de descarga" },
-        { status: 500 }
-      );
-    }
+    // Return download URL
+    const downloadUrl = getDownloadUrl(optimizationId);
 
     return NextResponse.json({
-      downloadUrl: signedUrl,
+      download_url: downloadUrl,
       expiresIn: 3600, // 1 hour
     });
   } catch (error) {
@@ -231,24 +238,47 @@ export async function GET(
 }
 
 /**
- * Generate a signed URL for Supabase Storage
+ * Get download URL for DOCX (MVP)
+ * In production, this would generate a signed URL for S3/GCS
  */
-async function getSignedUrl(storagePath: string): Promise<string | null> {
+function getDownloadUrl(optimizationId: string): string {
+  // For MVP: DOCX is generated on-demand via the file endpoint
+  return `/api/download/${optimizationId}/file`;
+}
+
+/**
+ * Handle download in dev mode - generates PDF directly without Supabase
+ * Accepts optimizedSections in request body and returns download URL
+ */
+async function handleDevModeDownload(
+  request: NextRequest,
+  optimizationId: string
+): Promise<NextResponse> {
+  console.log("[DEV] Download request for optimization:", optimizationId);
+  
   try {
-    const supabase = createAdminClient();
-
-    const { data, error } = await supabase.storage
-      .from("cv-pdfs")
-      .createSignedUrl(storagePath, 3600); // 1 hour expiry
-
-    if (error || !data?.signedUrl) {
-      console.error("Signed URL error:", error);
-      return null;
-    }
-
-    return data.signedUrl;
+    // Get optimized sections from request body
+    const body = await request.json().catch(() => ({}));
+    const optimizedSections = body.optimizedSections || {
+      summary: "CV Optimizado",
+      experience: "Experiencia laboral optimizada",
+      skills: "Habilidades técnicas",
+    };
+    
+    // Store in a simple in-memory cache for the file endpoint
+    // In production, this would be in a proper cache/database
+    const cacheKey = `pdf-data-${optimizationId}`;
+    (globalThis as Record<string, unknown>)[cacheKey] = optimizedSections;
+    
+    return NextResponse.json({
+      download_url: `/api/download/${optimizationId}/file`,
+      expiresIn: 3600,
+    });
   } catch (error) {
-    console.error("Error generating signed URL:", error);
-    return null;
+    console.error("[DEV] Error processing download request:", error);
+    return NextResponse.json({
+      download_url: `/api/download/${optimizationId}/file`,
+      expiresIn: 3600,
+    });
   }
 }

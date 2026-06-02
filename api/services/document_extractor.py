@@ -92,11 +92,12 @@ def _extract_from_pdf(file_bytes: bytes) -> ExtractionResult:
     """Extract text from PDF file."""
     try:
         doc = fitz.open(stream=file_bytes, filetype="pdf")
-    except fitz.fitz.FileDataError:
-        raise DocumentExtractionError(ERRORS["corrupt"], "corrupt")
     except Exception as e:
-        if "password" in str(e).lower() or "encrypted" in str(e).lower():
+        error_msg = str(e).lower()
+        if "password" in error_msg or "encrypted" in error_msg:
             raise DocumentExtractionError(ERRORS["protected"], "protected")
+        if "data" in error_msg or "format" in error_msg or "invalid" in error_msg:
+            raise DocumentExtractionError(ERRORS["corrupt"], "corrupt")
         raise DocumentExtractionError(ERRORS["corrupt"], "corrupt")
 
     try:

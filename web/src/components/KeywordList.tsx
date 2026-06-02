@@ -23,16 +23,16 @@ export function KeywordList({ title, keywords, variant, className }: KeywordList
     : XCircle;
 
   const badgeVariant = variant === "added" 
-    ? "success" 
+    ? "accent" 
     : variant === "existing" 
-    ? "secondary" 
-    : "destructive";
+    ? "default" 
+    : "danger";
 
   const iconColor = variant === "added"
-    ? "text-green-600"
+    ? "text-accent"
     : variant === "existing"
-    ? "text-muted-foreground"
-    : "text-red-500";
+    ? "text-muted"
+    : "text-danger";
 
   return (
     <div className={cn("space-y-3", className)}>

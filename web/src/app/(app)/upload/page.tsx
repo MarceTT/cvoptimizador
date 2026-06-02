@@ -92,6 +92,21 @@ export default function UploadPage() {
         }
       );
 
+      // Store result in sessionStorage for the results page
+      const resultData = {
+        id: result.id,
+        scoreBefore: result.result.score_before,
+        scoreAfter: result.result.score_after,
+        keywordsAdded: result.result.keywords_added,
+        keywordsExisting: [], // Not provided by backend currently
+        keywordsMissing: result.result.keywords_missing,
+        suggestions: result.result.suggestions,
+        optimizedSections: result.result.optimized_sections,
+        isPaid: false,
+        isTrialEligible: true,
+      };
+      sessionStorage.setItem(`result-${result.id}`, JSON.stringify(resultData));
+
       router.push(`/results/${result.id}`);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Error al analizar el CV";
@@ -127,7 +142,7 @@ export default function UploadPage() {
 
       <main className="mx-auto max-w-2xl px-4 py-12">
         <div className="text-center">
-          <Badge variant="secondary" className="mb-4">
+          <Badge variant="outline" className="mb-4">
             <Sparkles className="mr-1.5 h-3 w-3" />
             Análisis gratuito
           </Badge>

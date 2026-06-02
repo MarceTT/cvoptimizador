@@ -31,6 +31,8 @@ export interface JWTPayload {
 export interface SessionUser {
   id: string;
   email: string;
+  /** User's display name */
+  name?: string;
   /** Whether the user has used their free trial */
   trial_used: boolean;
 }

@@ -5,9 +5,8 @@
  * For MVP, they can be triggered manually or via an admin endpoint.
  */
 
-import { createAdminClient } from "./supabase";
+import { prisma } from "./db";
 import { cleanupRateLimits } from "./rate-limit";
-import type { Optimization } from "@cvoptimizador/types";
 
 const PDF_RETENTION_DAYS = 7;
 
@@ -19,64 +18,50 @@ interface CleanupResult {
 }
 
 /**
- * Clean up expired PDFs from Supabase Storage.
+ * Clean up expired PDFs from storage.
  *
  * Finds optimizations with:
  * - pdf_storage_path is set
  * - expires_at is in the past
  *
- * Then deletes the PDF files and clears the storage path reference.
+ * Then clears the storage path reference.
+ * NOTE: For MVP, PDFs are stored locally by FastAPI. In production with S3/GCS,
+ * add the actual file deletion logic here.
  */
 export async function cleanupExpiredPdfs(): Promise<{
   deleted: number;
   errors: string[];
 }> {
-  const supabase = createAdminClient();
   const errors: string[] = [];
   let deleted = 0;
 
   try {
     // Find expired optimizations with PDFs
-    const { data: expiredOpts, error: selectError } = await supabase
-      .from("optimizations")
-      .select("id, pdf_storage_path")
-      .not("pdf_storage_path", "is", null)
-      .lt("expires_at", new Date().toISOString());
+    const expiredOpts = await prisma.optimization.findMany({
+      where: {
+        pdf_storage_path: { not: null },
+        expires_at: { lt: new Date() },
+      },
+      select: { id: true, pdf_storage_path: true },
+    });
 
-    if (selectError) {
-      errors.push(`Select error: ${selectError.message}`);
+    if (expiredOpts.length === 0) {
       return { deleted: 0, errors };
     }
 
-    if (!expiredOpts || expiredOpts.length === 0) {
-      return { deleted: 0, errors };
-    }
-
-    // Delete each PDF from storage
-    for (const opt of expiredOpts as Pick<Optimization, "id" | "pdf_storage_path">[]) {
+    // Clear storage path for each expired optimization
+    for (const opt of expiredOpts) {
       if (!opt.pdf_storage_path) continue;
 
       try {
-        // Delete from Supabase Storage
-        const { error: storageError } = await supabase.storage
-          .from("cv-pdfs")
-          .remove([opt.pdf_storage_path]);
-
-        if (storageError) {
-          errors.push(`Storage delete error for ${opt.id}: ${storageError.message}`);
-          continue;
-        }
+        // TODO: In production, delete the actual file from S3/GCS here
+        // For MVP with local storage, FastAPI handles cleanup
 
         // Clear the storage path reference
-        const { error: updateError } = await supabase
-          .from("optimizations")
-          .update({ pdf_storage_path: null })
-          .eq("id", opt.id);
-
-        if (updateError) {
-          errors.push(`Update error for ${opt.id}: ${updateError.message}`);
-          continue;
-        }
+        await prisma.optimization.update({
+          where: { id: opt.id },
+          data: { pdf_storage_path: null },
+        });
 
         deleted++;
       } catch (error) {
@@ -118,13 +103,13 @@ export async function runCleanup(): Promise<CleanupResult> {
 
   // 3. Count expired optimizations (for reporting)
   try {
-    const supabase = createAdminClient();
-    const { count } = await supabase
-      .from("optimizations")
-      .select("id", { count: "exact", head: true })
-      .lt("expires_at", new Date().toISOString());
+    const count = await prisma.optimization.count({
+      where: {
+        expires_at: { lt: new Date() },
+      },
+    });
 
-    result.expiredOptimizations = count ?? 0;
+    result.expiredOptimizations = count;
   } catch (error) {
     result.errors.push(`Count error: ${error}`);
   }
@@ -138,19 +123,20 @@ export async function runCleanup(): Promise<CleanupResult> {
  * This handles cases where users abandon the WebPay flow.
  */
 export async function expirePendingTransactions(): Promise<number> {
-  const supabase = createAdminClient();
   const cutoff = new Date(Date.now() - 10 * 60 * 1000); // 10 minutes ago
 
-  const { count, error } = await supabase
-    .from("payments")
-    .update({ status: "failed" })
-    .eq("status", "pending")
-    .lt("created_at", cutoff.toISOString());
+  try {
+    const result = await prisma.payment.updateMany({
+      where: {
+        status: "pending",
+        created_at: { lt: cutoff },
+      },
+      data: { status: "failed" },
+    });
 
-  if (error) {
+    return result.count;
+  } catch (error) {
     console.error("Error expiring pending transactions:", error);
     return 0;
   }
-
-  return count ?? 0;
 }

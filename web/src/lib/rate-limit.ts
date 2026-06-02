@@ -1,17 +1,11 @@
 /**
- * Rate limiting utilities using Supabase rate_limits table.
+ * Rate limiting utilities using PostgreSQL rate_limits table.
  *
  * This is a simple database-backed rate limiter suitable for MVP.
  * For production, consider Redis-based rate limiting for better performance.
  */
 
-import { createAdminClient } from "./supabase";
-
-interface RateLimitRecord {
-  key: string;
-  count: number;
-  window_start: string;
-}
+import { prisma } from "./db";
 
 /**
  * Check if a request is allowed under rate limits.
@@ -28,48 +22,37 @@ export async function checkRateLimit(
   maxRequests: number,
   windowSeconds: number
 ): Promise<boolean> {
-  const supabase = createAdminClient();
   const now = new Date();
   const windowStart = new Date(now.getTime() - windowSeconds * 1000);
 
   try {
     // Try to get existing rate limit record
-    const { data: existing, error: selectError } = await supabase
-      .from("rate_limits")
-      .select("*")
-      .eq("key", key)
-      .single();
-
-    if (selectError && selectError.code !== "PGRST116") {
-      // PGRST116 = no rows found, which is fine
-      console.error("Rate limit check error:", selectError);
-      return true; // Fail open on errors
-    }
-
-    const record = existing as RateLimitRecord | null;
+    const record = await prisma.rateLimit.findUnique({
+      where: { key },
+    });
 
     if (!record) {
       // No record exists - create one
-      await supabase.from("rate_limits").insert({
-        key,
-        count: 1,
-        window_start: now.toISOString(),
+      await prisma.rateLimit.create({
+        data: {
+          key,
+          count: 1,
+          window_start: now,
+        },
       });
       return true;
     }
 
-    const recordWindowStart = new Date(record.window_start);
-
     // Check if the window has expired
-    if (recordWindowStart < windowStart) {
+    if (record.window_start < windowStart) {
       // Window expired - reset counter
-      await supabase
-        .from("rate_limits")
-        .update({
+      await prisma.rateLimit.update({
+        where: { key },
+        data: {
           count: 1,
-          window_start: now.toISOString(),
-        })
-        .eq("key", key);
+          window_start: now,
+        },
+      });
       return true;
     }
 
@@ -79,10 +62,10 @@ export async function checkRateLimit(
     }
 
     // Increment counter
-    await supabase
-      .from("rate_limits")
-      .update({ count: record.count + 1 })
-      .eq("key", key);
+    await prisma.rateLimit.update({
+      where: { key },
+      data: { count: record.count + 1 },
+    });
 
     return true;
   } catch (error) {
@@ -95,9 +78,11 @@ export async function checkRateLimit(
  * Reset rate limit for a key (useful for testing or admin actions)
  */
 export async function resetRateLimit(key: string): Promise<void> {
-  const supabase = createAdminClient();
-
-  await supabase.from("rate_limits").delete().eq("key", key);
+  await prisma.rateLimit.delete({
+    where: { key },
+  }).catch(() => {
+    // Ignore if key doesn't exist
+  });
 }
 
 /**
@@ -107,18 +92,18 @@ export async function resetRateLimit(key: string): Promise<void> {
  * Records older than 1 hour are considered stale.
  */
 export async function cleanupRateLimits(): Promise<number> {
-  const supabase = createAdminClient();
   const cutoff = new Date(Date.now() - 60 * 60 * 1000); // 1 hour ago
 
-  const { count, error } = await supabase
-    .from("rate_limits")
-    .delete()
-    .lt("window_start", cutoff.toISOString());
+  try {
+    const result = await prisma.rateLimit.deleteMany({
+      where: {
+        window_start: { lt: cutoff },
+      },
+    });
 
-  if (error) {
+    return result.count;
+  } catch (error) {
     console.error("Rate limit cleanup error:", error);
     return 0;
   }
-
-  return count ?? 0;
 }

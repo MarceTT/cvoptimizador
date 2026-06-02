@@ -51,8 +51,18 @@ export default function DownloadPage({ params }: PageProps) {
   useEffect(() => {
     async function fetchDownloadUrl() {
       try {
+        // In dev mode, get optimized sections from sessionStorage
+        const storedResult = sessionStorage.getItem(`result-${id}`);
+        const optimizedSections = storedResult 
+          ? JSON.parse(storedResult).optimizedSections 
+          : null;
+        
         const trialParam = isTrial ? "?trial=true" : "";
-        const response = await fetch(`/api/download/${id}${trialParam}`);
+        const response = await fetch(`/api/download/${id}${trialParam}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ optimizedSections }),
+        });
         const data = await response.json();
 
         if (!response.ok) {
@@ -112,7 +122,7 @@ export default function DownloadPage({ params }: PageProps) {
       const url = window.URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `cv-optimizado-${id}.pdf`;
+      a.download = `cv-optimizado-${id}.docx`;
       document.body.appendChild(a);
       a.click();
       window.URL.revokeObjectURL(url);
@@ -196,7 +206,7 @@ function StatusContent({ status, error, isTrial, id, onDownload }: StatusContent
             <div className="flex h-16 w-16 items-center justify-center rounded-full bg-green-100 dark:bg-green-900/30">
               <CheckCircle2 className="h-8 w-8 text-green-600" />
             </div>
-            <Badge variant="success" className="mt-4">
+            <Badge variant="accent" className="mt-4">
               {isTrial ? "Prueba gratuita" : "Pago confirmado"}
             </Badge>
             <h1 className="mt-4 text-2xl font-bold">¡Tu CV está listo!</h1>
@@ -209,8 +219,8 @@ function StatusContent({ status, error, isTrial, id, onDownload }: StatusContent
           <div className="flex items-center gap-3 rounded-lg border border-border bg-muted/50 px-4 py-3">
             <FileText className="h-8 w-8 text-primary" />
             <div>
-              <p className="font-medium">cv-optimizado-{id.slice(0, 8)}.pdf</p>
-              <p className="text-sm text-muted-foreground">PDF • Listo para enviar</p>
+              <p className="font-medium">cv-optimizado-{id.slice(0, 8)}.docx</p>
+              <p className="text-sm text-muted-foreground">Word • Editable y listo para enviar</p>
             </div>
           </div>
           <Button
@@ -227,7 +237,7 @@ function StatusContent({ status, error, isTrial, id, onDownload }: StatusContent
             ) : (
               <>
                 <Download className="mr-2 h-4 w-4" />
-                Descargar PDF
+                Descargar CV
               </>
             )}
           </Button>
